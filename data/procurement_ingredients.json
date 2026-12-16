@@ -28483,6 +28483,26 @@
             "source_url": "https://sfgw.xuchang.gov.cn/fzgg/076026/20261211/ff0422e8-c8fa-4eb4-8e26-3ff516a39e62.html"
           }
         ]
+      },
+      {
+        "unit": "个",
+        "currency": "CNY",
+        "budget_unit_price_cny": 1.2,
+        "included_in_recipe_cost": true,
+        "budget_exclusion": null,
+        "price_basis": "user_quote",
+        "price_reference": null,
+        "purchase_pack_quantity": 1.0,
+        "purchase_pack_price_cny": 1.2,
+        "source_observations": [
+          {
+            "source": "用户补录",
+            "date": "2026-12-17",
+            "quantity": 1.0,
+            "unit": "个",
+            "price_cny": 1.2
+          }
+        ]
       }
     ],
     "category": "蛋奶",
@@ -31320,6 +31340,38 @@
     "subcategory": "豆类与豆制品",
     "original_recipe_units": [
       "g"
+    ]
+  },
+  {
+    "ingredient_id": "ing_6775ef4c47b7",
+    "name": "冷冻虾仁",
+    "aliases": [
+      "冷冻虾仁"
+    ],
+    "category": "水产",
+    "subcategory": "虾肉",
+    "original_recipe_units": [],
+    "units": [
+      {
+        "unit": "g",
+        "currency": "CNY",
+        "budget_unit_price_cny": 0.12,
+        "included_in_recipe_cost": true,
+        "budget_exclusion": null,
+        "price_basis": "user_quote",
+        "price_reference": null,
+        "purchase_pack_quantity": 500.0,
+        "purchase_pack_price_cny": 60.0,
+        "source_observations": [
+          {
+            "source": "用户补录",
+            "date": "2026-12-17",
+            "quantity": 500.0,
+            "unit": "g",
+            "price_cny": 60.0
+          }
+        ]
+      }
     ]
   }
 ]

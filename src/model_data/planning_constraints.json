@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "required": {
+    "people": 1,
+    "planning_days": 7,
+    "meal_types": [
+      "breakfast",
+      "lunch",
+      "dinner"
+    ],
+    "total_budget_cny": 200.0
+  },
+  "optional": [
+    {
+      "kind": "prefer_cuisine",
+      "strength": "preference",
+      "target": "川菜",
+      "value": null,
+      "source_text": "喜欢川湘菜系"
+    },
+    {
+      "kind": "prefer_cuisine",
+      "strength": "preference",
+      "target": "湘菜",
+      "value": null,
+      "source_text": "喜欢川湘菜系"
+    }
+  ],
+  "optional_text": "喜欢川湘菜系"
+}
