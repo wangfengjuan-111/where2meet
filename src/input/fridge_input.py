@@ -1,4 +1,4 @@
-"""Record fridge batches from Chinese natural language using structured model output."""
+"""将自然语言中的冰箱存货转换成结构化批次并补齐采购数据。"""
 import argparse
 import hashlib
 import json
@@ -21,6 +21,7 @@ DATA = ROOT / "data"
 CONFIG_DIR = ROOT / "config"
 CONFIG = CONFIG_DIR / "config.toml"
 LOCAL_CONFIG = CONFIG_DIR / "config.local.toml"
+# 统一公制计量单位，保留不能直接换算成克或毫升的件数单位。
 UNITS = {
     "克": ("g", 1), "g": ("g", 1), "千克": ("g", 1000), "公斤": ("g", 1000),
     "kg": ("g", 1000), "斤": ("g", 500), "毫升": ("ml", 1), "ml": ("ml", 1),
@@ -31,6 +32,7 @@ FIELDS = {
     "expires_on": "string", "remaining_days": "integer",
     "ignore_expiry": "boolean", "is_ample": "boolean",
 }
+# 用可空字段保留有缺项的记录，交给本地校验逐条报错。
 SCHEMA = {
     "type": "object", "additionalProperties": False, "required": ["items"],
     "properties": {"items": {"type": "array", "items": {
@@ -41,6 +43,18 @@ SCHEMA = {
 
 
 def read_toml(path):
+    """读取 TOML 文件并隐藏解析错误中的原始内容。
+
+    Args:
+        path: 配置文件路径。
+
+    Returns:
+        解析后的配置字典。
+
+    Raises:
+        ValueError: 读取依赖缺失或 TOML 格式无效。
+    """
+    # 优先使用标准库，在旧版 Python 中使用兼容依赖。
     try:
         import tomllib
     except ModuleNotFoundError:
@@ -55,9 +69,21 @@ def read_toml(path):
 
 
 def load_config(path):
+    """读取并验证模型连接配置。
+
+    Args:
+        path: 通用配置文件路径。
+
+    Returns:
+        通过校验的 OpenAI 配置字典。
+
+    Raises:
+        ValueError: 配置字段或取值无效。
+    """
     config = read_toml(path).get("openai")
     if not isinstance(config, dict):
         raise ValueError("config.toml 缺少 [openai] 配置。")
+    # 先验证字符串、环境变量名和 HTTPS 地址，再检查请求参数。
     for name in ("model", "responses_url", "api_key_env"):
         value = config.get(name)
         if not isinstance(value, str) or not value.strip():
@@ -76,6 +102,18 @@ def load_config(path):
 
 
 def load_api_key(key_env, local_path):
+    """按环境变量优先的顺序加载 API 密钥。
+
+    Args:
+        key_env: 密钥环境变量名。
+        local_path: 本地密钥文件路径。
+
+    Returns:
+        去除首尾空白后的密钥。
+
+    Raises:
+        ValueError: 密钥缺失或本地配置无效。
+    """
     key = os.environ.get(key_env, "").strip()
     if key:
         return key
@@ -94,8 +132,23 @@ def load_api_key(key_env, local_path):
 
 
 def model_json(text, instructions, schema, schema_name):
+    """调用模型并解析符合指定结构的 JSON。
+
+    Args:
+        text: 待模型处理的输入文本。
+        instructions: 模型指令。
+        schema: 结构化输出的 JSON Schema。
+        schema_name: 输出结构名称。
+
+    Returns:
+        模型返回的 JSON 对象。
+
+    Raises:
+        ValueError: 网络请求失败、模型没有完成输出或 JSON 无效。
+    """
     config = load_config(CONFIG)
     key = load_api_key(config["api_key_env"], LOCAL_CONFIG)
+    # 要求模型按固定结构返回 JSON，密钥只放在授权请求头中。
     payload = {
         "model": config["model"], "store": config["store"],
         "instructions": instructions, "input": text,
@@ -113,6 +166,7 @@ def model_json(text, instructions, schema, schema_name):
         raise ValueError(f"模型请求失败（HTTP {exc.code}），请检查 API 配置或额度。") from exc
     except (URLError, TimeoutError) as exc:
         raise ValueError("模型请求失败，请检查网络后重试。") from exc
+    # 只读取完整响应里的文本输出，避免把拒绝或不完整结果当成库存。
     output = "".join(
         part["text"] for item in result.get("output", []) if item.get("type") == "message"
         for part in item.get("content", []) if part.get("type") == "output_text"
@@ -124,6 +178,16 @@ def model_json(text, instructions, schema, schema_name):
 
 
 def parse_text(text, today):
+    """从库存描述提取食材和有效期信息。
+
+    Args:
+        text: 用户输入的库存描述。
+        today: 用于解释相对日期的当地日期。
+
+    Returns:
+        模型提取的原始批次列表。
+    """
+    # 明确相对日期、无到期限制和模糊用量的解析口径。
     instructions = (
             f"从用户库存文本提取每一批食材。上海当地日期是 {today.isoformat()}。"
             "逐项输出名称、明确的数量和单位、到期日 YYYY-MM-DD 或从今天起剩余天数。"
@@ -140,12 +204,23 @@ def parse_text(text, today):
 
 
 def procurement_suggestion(catalog, name, unit):
+    """为未匹配的食材生成采购建议。
+
+    Args:
+        catalog: 现有食材目录。
+        name: 待补录的食材名称。
+        unit: 当前计价单位，已有充足库存时可为空。
+
+    Returns:
+        含候选标准名、分类和可选预算报价的字典。
+    """
     fields = {"existing_name": "string", "category": "string", "subcategory": "string",
               "quote_quantity": "number", "quote_price_cny": "number"}
     schema = {
         "type": "object", "additionalProperties": False, "required": list(fields),
         "properties": {key: {"type": [kind, "null"]} for key, kind in fields.items()},
     }
+    # 仅提供采购目录的名称与分类，供模型复用现有标准食材。
     context = {
         "ingredient": name, "unit": unit,
         "catalog": [[i["name"], i["category"], i["subcategory"]] for i in catalog],
@@ -161,10 +236,30 @@ def procurement_suggestion(catalog, name, unit):
 
 
 def normalized(text):
+    """生成用于匹配名称或单位的规范字符串。
+
+    Args:
+        text: 待规范化的字符串。
+
+    Returns:
+        经过 Unicode 规范化、去空白并转换为小写的字符串。
+    """
     return unicodedata.normalize("NFKC", text).strip().lower()
 
 
 def normalize_amount(quantity, unit):
+    """将数量换算为库存基础单位。
+
+    Args:
+        quantity: 正数用量。
+        unit: 用户填写或模型提取的单位。
+
+    Returns:
+        换算后的数量和单位元组。
+
+    Raises:
+        ValueError: 数量或单位无效。
+    """
     unit = normalized(unit)
     if not isinstance(quantity, (int, float)) or isinstance(quantity, bool) or not math.isfinite(quantity) or quantity <= 0:
         raise ValueError("分量必须是正数")
@@ -178,9 +273,22 @@ def normalize_amount(quantity, unit):
 
 
 def validate(items, today):
+    """逐批校验库存数据并计算绝对到期日。
+
+    Args:
+        items: 模型提取的批次。
+        today: 计算剩余保质期的当地日期。
+
+    Returns:
+        校验完成的标准库存记录列表。
+
+    Raises:
+        ValueError: 批次缺少必要字段或存在无效取值。
+    """
     if not items:
         raise ValueError("缺少食材名称，未识别到库存记录。")
     valid, errors = [], []
+    # 逐批收集缺项，一次返回所有错误，避免部分录入。
     for index, item in enumerate(items, 1):
         problems = []
         name = (item.get("name") or "").strip()
@@ -199,6 +307,7 @@ def validate(items, today):
                 quantity, unit = normalize_amount(item["quantity"], item["unit"])
             except ValueError as exc:
                 problems.append(str(exc))
+        # 将相对保质期换算成日期，并检查两个输入口径是否一致。
         expires = item.get("expires_on")
         days = item.get("remaining_days")
         ignore_expiry = item.get("ignore_expiry") is True and expires is None and days is None
@@ -227,7 +336,20 @@ def validate(items, today):
 
 
 def find_ingredient(catalog, name):
+    """按标准名和别名查找采购食材。
+
+    Args:
+        catalog: 采购食材目录。
+        name: 待查找的食材名称。
+
+    Returns:
+        匹配的食材记录，未匹配时返回 None。
+
+    Raises:
+        ValueError: 名称无法唯一匹配。
+    """
     key = normalized(name)
+    # 标准名优先，别名指向多个食材时需要用户明确选择。
     matches = [item for item in catalog
                if any(normalized(label) == key for label in [item["name"], *item.get("aliases", [])])]
     exact = [item for item in matches if normalized(item["name"]) == key]
@@ -239,6 +361,15 @@ def find_ingredient(catalog, name):
 
 
 def prompt_number(label, allow_zero=False):
+    """交互读取一个符合范围的数字。
+
+    Args:
+        label: 显示给用户的提示。
+        allow_zero: 是否接受零。
+
+    Returns:
+        有限的非负数或正数。
+    """
     while True:
         try:
             number = float(input(label))
@@ -250,9 +381,20 @@ def prompt_number(label, allow_zero=False):
 
 
 def attach_price(catalog, stock, today):
+    """匹配采购食材并交互补齐缺失的报价。
+
+    Args:
+        catalog: 可原地更新的采购目录。
+        stock: 已校验的库存批次。
+        today: 报价记录日期。
+
+    Returns:
+        食材记录和目录是否修改的元组。
+    """
     name, unit = stock["name"], stock["unit"]
     ingredient = find_ingredient(catalog, name)
     changed = False
+    # 先尝试复用目录中的标准食材，模型不可用时仍允许手工录入。
     suggestion = {}
     if ingredient is None:
         try:
@@ -278,6 +420,7 @@ def attach_price(catalog, stock, today):
         }
         catalog.append(ingredient)
         changed = True
+    # 充足库存可能没有数量单位，只有缺价时才要求指定计价单位。
     if unit is None:
         if any(entry.get("budget_unit_price_cny") is not None for entry in ingredient["units"]):
             return ingredient, changed
@@ -289,6 +432,7 @@ def attach_price(catalog, stock, today):
                     print(f"请用基础单位 {unit} 填写。")
                     unit = None
     existing = next((entry for entry in ingredient["units"] if entry["unit"] == unit), None)
+    # 把预算估价与实际包装报价分开记录，避免把估价当成采购规格。
     if not existing or existing.get("budget_unit_price_cny") is None:
         estimated = False
         quantity = suggestion.get("quote_quantity") if unit == stock["unit"] else None
@@ -330,6 +474,16 @@ def attach_price(catalog, stock, today):
 
 
 def save_json(path, rows):
+    """通过同目录临时文件原子替换 JSON 文件。
+
+    Args:
+        path: 目标 JSON 文件路径。
+        rows: 可序列化的内容。
+
+    Raises:
+        OSError: 无法写入或替换目标文件。
+    """
+    # 先完整写入同目录临时文件，再原子替换，避免留下半个 JSON。
     with tempfile.NamedTemporaryFile("w", dir=path.parent, encoding="utf-8", delete=False) as file:
         temporary = Path(file.name)
         try:
@@ -342,6 +496,16 @@ def save_json(path, rows):
 
 
 def record(text, data, today):
+    """解析并写入一组库存批次。
+
+    Args:
+        text: 用户输入的库存描述。
+        data: 库存与采购数据目录。
+        today: 录入使用的当地日期。
+
+    Returns:
+        已写入的批次记录列表。
+    """
     records = validate(parse_text(text, today), today)
     catalog_path = data / "procurement_ingredients.json"
     inventory_path = data / "fridge_inventory.json"
@@ -349,6 +513,7 @@ def record(text, data, today):
     inventory = json.loads(inventory_path.read_text(encoding="utf-8")) if inventory_path.exists() else []
     batches = []
     changed = False
+    # 先完成所有批次的补价与校验，再按采购目录、库存的顺序保存。
     for stock in records:
         ingredient, updated = attach_price(catalog, stock, today)
         changed |= updated
@@ -364,6 +529,11 @@ def record(text, data, today):
 
 
 def main():
+    """运行冰箱库存录入命令。
+
+    Returns:
+        退出状态码，零表示成功。
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("text", nargs="?", help="例如：鸡蛋 6 个，还能放 5 天")
     args = parser.parse_args()

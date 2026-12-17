@@ -10,7 +10,9 @@
     "entered_name": "鸡胸肉",
     "ingredient_id": "ing_51f141375478",
     "batch_id": "ad7175fe358842e1a6d50fdceee62cec",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "五花肉",
@@ -23,7 +25,9 @@
     "entered_name": "五花肉",
     "ingredient_id": "ing_251048880651",
     "batch_id": "1f2575e72bf043e0a6d0ed28929233b8",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "鸡蛋",
@@ -36,7 +40,9 @@
     "entered_name": "鸡蛋",
     "ingredient_id": "ing_e9f5b71a472d",
     "batch_id": "1df55383185a4749ac32fbb512649d34",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "冷冻虾仁",
@@ -49,7 +55,9 @@
     "entered_name": "冷冻虾仁",
     "ingredient_id": "ing_6775ef4c47b7",
     "batch_id": "150995057bb744b8a248b2866c59992d",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "番茄",
@@ -62,7 +70,9 @@
     "entered_name": "西红柿",
     "ingredient_id": "ing_516f6a50c4a8",
     "batch_id": "0427fe4ec40744539f923701e7809ea3",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "土豆",
@@ -75,7 +85,9 @@
     "entered_name": "土豆",
     "ingredient_id": "ing_a64a92c86530",
     "batch_id": "c16632947da5423db4acc207710ef39c",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "西兰花",
@@ -88,7 +100,9 @@
     "entered_name": "西兰花",
     "ingredient_id": "ing_1fdb83f31be2",
     "batch_id": "0b0de4244b8e45b888f843d6a8c3c26e",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "菠菜",
@@ -101,7 +115,9 @@
     "entered_name": "菠菜",
     "ingredient_id": "ing_2babb323b714",
     "batch_id": "66ef81e28a1149ad92a4f722d117e95b",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "胡萝卜",
@@ -114,7 +130,9 @@
     "entered_name": "胡萝卜",
     "ingredient_id": "ing_dd1a68cb2c35",
     "batch_id": "2eb6ce8bdcd245d7afe29d1cbf1c8c58",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "洋葱",
@@ -127,7 +145,9 @@
     "entered_name": "洋葱",
     "ingredient_id": "ing_edc855182ce2",
     "batch_id": "466e245ed122496ea2873300c00e4555",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "豆腐",
@@ -140,7 +160,9 @@
     "entered_name": "嫩豆腐",
     "ingredient_id": "ing_4fc10d8f3977",
     "batch_id": "07358e3725b04f308e6c92646f38c66a",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "牛奶",
@@ -153,7 +175,9 @@
     "entered_name": "纯牛奶",
     "ingredient_id": "ing_b892a42b9695",
     "batch_id": "6e2537b7982e4245b2041b4235d353f0",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "大米",
@@ -166,7 +190,9 @@
     "entered_name": "大米",
     "ingredient_id": "ing_9c4b23d6a0b9",
     "batch_id": "1e44584c7df744cc873fdfe10b09d59b",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "挂面",
@@ -179,7 +205,9 @@
     "entered_name": "挂面",
     "ingredient_id": "ing_fa801b3a2283",
     "batch_id": "014bf403766a455ba981c5f70a7be9d4",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "食用油",
@@ -192,7 +220,9 @@
     "entered_name": "食用油",
     "ingredient_id": "ing_c8ba8b9b5cc4",
     "batch_id": "f562ee40385d483086bcf85af19c6254",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "生抽",
@@ -205,7 +235,9 @@
     "entered_name": "生抽",
     "ingredient_id": "ing_91223f12c0c5",
     "batch_id": "951d72bb205241e7bd49503bb74800d7",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "老抽",
@@ -218,7 +250,9 @@
     "entered_name": "老抽",
     "ingredient_id": "ing_9448ba88200a",
     "batch_id": "d666493f063e48648ebbd2f99ed39070",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "盐",
@@ -231,7 +265,9 @@
     "entered_name": "食盐",
     "ingredient_id": "ing_9e3e97236c4e",
     "batch_id": "25dbdea8262846c995304c496eb2229a",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "白糖",
@@ -244,7 +280,9 @@
     "entered_name": "白糖",
     "ingredient_id": "ing_bcdc796b7ce6",
     "batch_id": "6e9c91ebb0a14cb789d0c20ace09f63b",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
   },
   {
     "name": "蚝油",
@@ -257,6 +295,23 @@
     "entered_name": "蚝油",
     "ingredient_id": "ing_2bc381c79e86",
     "batch_id": "d51ccea2ae334fd689e9631cbf3c122a",
-    "recorded_on": "2026-12-17"
+    "recorded_on": "2026-12-17",
+    "is_expired": null,
+    "expiry_checked_on": "2026-12-17"
+  },
+  {
+    "batch_id": "0c3e540e3a914bdfadc936fb52db7560",
+    "ingredient_id": "ing_86f2fb88c5b3",
+    "name": "茭白",
+    "entered_name": "茭白",
+    "quantity": 20.0,
+    "unit": "g",
+    "recorded_on": "2026-12-17",
+    "expires_on": "2026-12-20",
+    "remaining_days": 3,
+    "ignore_expiry": false,
+    "is_ample": false,
+    "is_expired": false,
+    "expiry_checked_on": "2026-12-17"
   }
 ]
