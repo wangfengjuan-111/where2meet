@@ -1,212 +1,288 @@
-"""提供菜单表单、菜谱做法、营养分析和采购清单页面。"""
-import csv
-import io
-from collections import defaultdict
-from datetime import datetime
-from zoneinfo import ZoneInfo
+"""在哪儿见 · 同城多人公共交通选址。"""
+from datetime import datetime, time, timedelta, timezone
+from uuid import uuid4
 
 import streamlit as st
 
-from src.input.constraints_input import build_plan, child_ages
-from src.input.fridge_page import fridge_step
-from src.solver.cplex_demo import MEAL_NAMES, ROLE_NAMES, solve_plan
+from src.settings import get_key, get_amap_setting
+from src.amap import Amap, MapError
+from src.arrival_range import parse_ranges, request_ranges
+from src.candidate_search import VENUE_CATEGORIES
+from src.planner import demo, frontier
+from src.search_service import SearchSession
+from src.solver import solve_plans
 
-NUTRIENTS = [
-    ("kcal", "热量", "千卡"), ("protein", "蛋白质", "克"),
-    ("carbs", "碳水", "克"), ("fat", "脂肪", "克"),
-]
-UNIT_NAMES = {"g": "克", "ml": "毫升"}
-
-
-def csv_bytes(rows):
-    """编码可供用户下载的采购清单。
-
-    Args:
-        rows: 字段统一且非空的采购记录。
-
-    Returns:
-        带 UTF-8 BOM 的 CSV 字节。
-    """
-    buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=list(rows[0]))
-    writer.writeheader()
-    writer.writerows(rows)
-    return buffer.getvalue().encode("utf-8-sig")
+st.set_page_config(page_title="在哪儿见", page_icon="📍", layout="wide")
 
 
-def show_menu(menu, people):
-    """按查询日期展示菜单及每道菜的用量和做法。
-
-    Args:
-        menu: 求解器返回的菜单条目。
-        people: 计划用餐人数。
-    """
-    days = list(dict.fromkeys(item["date"] for item in menu))
-    day = st.selectbox("查看日期", days)
-    # 只显示当前日期已安排的餐次，食材用量随实际制作份量缩放。
-    for meal, label in MEAL_NAMES.items():
-        dishes = [item for item in menu if item["date"] == day and item["meal"] == meal]
-        if not dishes:
-            continue
-        st.subheader(label)
-        for item in dishes:
-            recipe = item["recipe"]
-            portion = item["portion_per_person"]
-            emoji = recipe.get("emoji") or ""
-            with st.expander(f"{emoji} {recipe['name']} · {ROLE_NAMES[item['role']]}"):
-                st.caption(f"全家合计 {portion * people:.2f} 菜谱份 · 人均 {portion:.2f} 菜谱份")
-                st.markdown("**食材用量**")
-                st.dataframe([
-                    {"食材": ingredient["name"],
-                     "用量": round(ingredient["quantity"] * portion * people, 2),
-                     "单位": UNIT_NAMES.get(ingredient["unit"], ingredient["unit"])}
-                    for ingredient in recipe["ingredients"]
-                ], hide_index=True, width="stretch")
-                st.markdown("**做法**")
-                for index, step in enumerate(recipe["steps"], start=1):
-                    st.write(f"{index}. {step}")
+def minutes(seconds):
+    return f"{seconds / 60:.1f}"
 
 
-def show_nutrition(menu, groups):
-    """分析当前求解菜单中每道菜和当天的实际营养。
-
-    Args:
-        menu: 求解器返回的菜单条目。
-        groups: 用餐人群及各组的份量比例和营养目标。
-    """
-    st.subheader("当前菜单的营养分析")
-    filters = st.columns(2)
-    dates = list(dict.fromkeys(item["date"] for item in menu))
-    day = filters[0].selectbox("营养分析日期", dates, key="nutrition_date")
-    labels = ["成人" if group["group"] == "adult" else f"{group['age']} 岁儿童" for group in groups]
-    group_index = filters[1].selectbox("每人用量", range(len(groups)), format_func=labels.__getitem__)
-    group = groups[group_index]
-
-    # 按菜谱份量和人群分餐系数计算逐菜营养，最后再对显示值取整。
-    totals = defaultdict(float)
-    dishes = []
-    for item in menu:
-        if item["date"] != day:
-            continue
-        recipe = item["recipe"]
-        portion = item["portion_per_person"] * group["portion_scale"]
-        row = {"餐次": MEAL_NAMES[item["meal"]], "菜品": recipe["name"], "菜谱份": round(portion, 2)}
-        for key, label, unit in NUTRIENTS:
-            amount = recipe["kcal"] if key == "kcal" else recipe["nutrition"][key]
-            actual = amount * portion
-            totals[key] += actual
-            row[f"{label}（{unit}）"] = round(actual, 1)
-        dishes.append(row)
-    st.markdown("**每道菜贡献**")
-    st.dataframe(dishes, hide_index=True, width="stretch")
-
-    # 将同日各菜的实际估算合计，与所选人群的目标区间比较。
-    comparison = []
-    for key, label, unit in NUTRIENTS:
-        metric = key if key == "kcal" else f"{key}_g"
-        lower = group["targets"][f"min_daily_{metric}_per_person"]
-        upper = group["targets"][f"max_daily_{metric}_per_person"]
-        value = totals[key]
-        if value < lower - 1e-5:
-            status = "低于参考范围"
-        elif value > upper + 1e-5:
-            status = "高于参考范围"
-        else:
-            status = "范围内"
-        comparison.append({"指标": f"{label}（{unit}）", "当前菜单合计": round(value, 1),
-                           "参考范围": f"{lower:g}–{upper:g}", "结果": status})
-    st.markdown("**当日所选餐次合计**")
-    st.dataframe(comparison, hide_index=True, width="stretch")
-    st.caption("按当前菜单的实际分配份量估算，数值为所选人群每人用量。")
-
-
-def show_purchases(purchases):
-    """按购买日期展示采购明细并提供 CSV 下载。
-
-    Args:
-        purchases: 扣除有效库存后的计价采购条目。
-    """
-    if not purchases:
-        st.success("这份菜单无需新增计价采购。")
+def show_results(plans, names, online, non_dominated=None, max_seconds=None):
+    st.divider()
+    st.subheader("怎样分配路上的时间？")
+    extra = st.slider("允许最远的人比最短可行上限多花几分钟？", 0, 30, 0,
+                      format="%d 分钟", key="slack" if online else "demo_slack")
+    if non_dominated is None:
+        non_dominated = list(frontier(plans))
+    try:
+        best, solution = solve_plans(non_dominated, extra)
+    except ValueError as exc:
+        st.error(str(exc))
         return
-    # 按采购日期排列实际缺口，复用同一份数据生成表格和下载文件。
-    rows = [{
-        "日期": item["date"], "食材": item["ingredient"], "采购量": round(item["quantity"], 2),
-        "单位": UNIT_NAMES.get(item["unit"], item["unit"]),
-        "包装数": item["packages"], "估算金额（元）": round(item["cost_cny"], 4),
-    } for item in sorted(purchases, key=lambda item: (item["date"], item["ingredient"]))]
-    st.dataframe(rows, hide_index=True, width="stretch")
-    st.download_button("下载采购清单 CSV", csv_bytes(rows), "采购清单.csv", "text/csv")
-    st.caption("清单已扣除可用冰箱库存。普通水和调味品按现有成本口径不列入计价采购。")
+    efficient = min(non_dominated, key=lambda p: (p.total, p.worst, p.place.name))
+    limit = solution.minimum_worst_seconds + 60 * extra
+    if max_seconds is not None:
+        limit = min(limit, max_seconds)
+    st.caption(f"当前已完成比较的地点中，最长单程最少能压到 {minutes(solution.minimum_worst_seconds)} 分钟。"
+               f"当前上限为 {minutes(limit)} 分钟，在此范围内让全员总耗时最短。调整滑块无需重新查询。")
+    st.markdown("#### 推荐地点")
+    st.write(best.place.label)
+    if best.place.cost:
+        st.caption(f"高德参考人均 ¥{best.place.cost}，不参与交通排名")
+    if online:
+        business = best.place.business
+        details = [f"评分 {business.rating:g}" if business.rating is not None else "",
+                   business.business_area,
+                   f"营业时间 {business.opentime_today}" if business.opentime_today else "",
+                   f"特色 {business.tag}" if business.tag else ""]
+        if any(details) or best.place.photos:
+            with st.expander("地点信息与照片"):
+                for detail in details:
+                    if detail:
+                        st.write(detail)
+                if best.place.photos:
+                    st.image([p.url for p in best.place.photos],
+                             caption=[p.title for p in best.place.photos], width=180)
+    cols = st.columns(3)
+    cols[0].metric("最长单程", f"{minutes(best.worst)} 分钟")
+    cols[1].metric("全员合计", f"{minutes(best.total)} 分钟")
+    cols[2].metric("相对总耗时最低方案多花", f"{minutes(best.total - efficient.total)} 分钟")
+    if best != efficient:
+        st.write(f"相比 {efficient.place.name}，最长单程缩短了 {minutes(efficient.worst - best.worst)} 分钟。")
+    if online:
+        st.caption("每人取高德返回的可用方案中耗时最短的一条。步行时间已包含在总用时内。")
+        if best.place.navigation_location:
+            st.caption("路线耗时计算至该地点的导航入口。")
+    for i, (name, trip) in enumerate(zip(names, best.trips)):
+        if i % 3 == 0:
+            cols = st.columns(3)
+        col = cols[i % 3]
+        with col.container(border=True):
+            st.caption(name)
+            st.markdown(f"**{minutes(trip.seconds)} 分钟**")
+            if online:
+                fare = f"¥{trip.fare:g}" if trip.fare is not None else "票价未知"
+                walk = f"步行 {trip.walk_m} 米" if trip.walk_m is not None else "步行距离未知"
+                st.write(f"{fare} · {walk} · 换乘 {len(trip.legs) - 1} 次")
+                for leg in trip.legs:
+                    st.write(leg)
+
+    st.markdown("#### 候选地点比较 · 单程分钟")
+    front = set(non_dominated)
+    records = []
+    for p in sorted(plans, key=lambda p: (p.worst, p.total)):
+        records.append({
+            "地点": p.place.name, **{f"{i+1} · {n}": round(t.seconds/60, 1)
+                                   for i, (n, t) in enumerate(zip(names, p.trips))},
+            "最长": round(p.worst/60, 1), "合计": round(p.total/60, 1),
+            "推荐": "✓" if p == best else "", "帕累托前沿": "✓" if p in front else "",
+        })
+    st.dataframe(records, hide_index=True, width="stretch")
+    st.caption("帕累托前沿上的地点在最长用时与总用时之间形成不同的最优权衡。排名使用原始秒数。")
+    if online:
+        with st.expander("查看其他地点的路线及地址"):
+            for p in plans:
+                if p == best:
+                    continue
+                st.write(p.place.label)
+                for n, trip in zip(names, p.trips):
+                    st.caption(f"{n} · {minutes(trip.seconds)} 分钟 · " + " / ".join(trip.legs))
+
+
+def clear_from(*keys):
+    for key in keys:
+        st.session_state.pop(key, None)
+
+
+def advance_search(search, api, budget):
+    before = api.calls
+    bar = st.progress(0, text="正在逐页检索并比较候选地点…")
+
+    def update(place, person):
+        bar.progress(min(1.0, (api.calls - before) / budget),
+                     text=f"{place.name} · 第 {person + 1} 位成员")
+
+    try:
+        search.advance(api, budget, update)
+    except MapError as exc:
+        st.error(f"搜索暂时中断：{exc}。已完成的结果可以继续使用。")
+    finally:
+        bar.empty()
+        st.session_state.search_stamp = datetime.now(timezone(timedelta(hours=8)))
+
+
+def query(key, js_key="", security_code=""):
+    state = st.session_state
+    city_input = st.text_input("所在城市", placeholder="例如：上海市、杭州市").strip()
+    if st.button("确认城市", disabled=not city_input):
+        clear_from("city", "points", "result", "pending", "search", "search_stamp")
+        with st.spinner("正在查询城市…"):
+            city = Amap(key).resolve_city(city_input)
+        if city is None:
+            st.warning("未找到对应城市，请填写城市的完整名称。")
+            return
+        state.city = (city_input, city)
+    if state.get("city", (None,))[0] != city_input:
+        return
+
+    city, citycode = state.city[1]
+    st.caption(f"当前规划城市 · {city}")
+    api = Amap(key, city, citycode)
+    n = st.number_input("聚会人数", 2, 20, 3)
+    inputs = []
+    for i in range(n):
+        if i % 3 == 0:
+            cols = st.columns(3)
+        inputs.append(cols[i % 3].text_input(f"出发点 {i+1}").strip())
+    left, right = st.columns([1, 2])
+    category = left.selectbox("聚会场所类别", list(VENUE_CATEGORIES))
+    types = VENUE_CATEGORIES[category]
+    keyword = right.text_input("期望地点（关键词）", placeholder="火锅、KTV、桌游、电影院、公园…",
+                               help="选择具体场所类别后，关键词可留空。").strip()
+    max_minutes = st.number_input("最长可接受单程时间（分钟）", min_value=1, value=60, step=1)
+    budget = st.number_input("每轮 API 请求预算（次）", min_value=1, value=60, step=10,
+                             help="限制本轮地点检索和公交路径请求总次数，包含重试。继续搜索时使用新的同额预算。")
+    use_range = False
+    if js_key:
+        use_range = st.checkbox("使用公交到达圈筛选候选区域", value=False,
+                                help="适用于已确认具有高德公交到达圈权限的账号。查询失败时自动采用全市分页搜索。")
+        if use_range:
+            st.caption("先检索全员公交到达圈的共同区域，再进行精确路线查询。")
+    if not use_range:
+        st.caption("在整个城市分页搜索匹配地点，并按所填单程时间上限逐人筛选路线。")
+    departure = None
+    with st.expander("可选 · 指定共同出发时间"):
+        if st.checkbox("按指定北京时间筛选车次"):
+            now = datetime.now(timezone(timedelta(hours=8)))
+            a, b = st.columns(2)
+            day = a.date_input("日期", value=now.date(), min_value=now.date())
+            departure = datetime.combine(day, b.time_input("出发时间", value=time(17, 30)))
+            if use_range:
+                st.caption("到达圈按高德接口默认规则生成，精确路线按指定出发时间核验。")
+    st.caption("每页优先查询地理位置更均衡的地点。默认按查询时刻规划，深夜建议指定白天的出发时间。")
+    run = st.button("推荐聚会地点", type="primary", disabled=not all(inputs) or not (keyword or types))
+    if run and state.get("points", (None,))[0] != inputs:
+        clear_from("points", "result", "pending", "search", "search_stamp")
+        with st.spinner("正在匹配出发地点…"):
+            matches = [api.lookup(label) for label in inputs]
+        missing = [s for s, items in zip(inputs, matches) if not items]
+        if missing:
+            st.warning("请补充更具体的出发位置：" + "、".join(missing))
+            return
+        state.points = (inputs, matches)
+    if state.get("points", (None,))[0] != inputs:
+        return
+    choices = []
+    with st.expander("核对起点 · 同名地点可在这里修改，再点推荐"):
+        for i, items in enumerate(state.points[1]):
+            idx = st.selectbox(f"{i+1} · {inputs[i]}", range(len(items)),
+                               format_func=lambda k, options=items: options[k].label)
+            choices.append(items[idx])
+    work = (choices, keyword, types, departure, max_minutes, use_range)
+    if run:
+        clear_from("result", "search", "search_stamp")
+        state.pending = (work, uuid4().hex)
+    start_round = False
+    if state.get("pending", (None,))[0] == work:
+        ranges = None
+        range_failure = ""
+        if use_range:
+            request_id = state.pending[1]
+            origins = list(dict.fromkeys(place.location for place in choices))
+            response = request_ranges(origins, int(max_minutes), js_key, security_code, request_id)
+            if not isinstance(response, dict) or response.get("request_id") != request_id:
+                return
+            if response.get("error"):
+                range_failure = str(response["error"])
+            else:
+                try:
+                    ranges = parse_ranges(response.get("ranges"), len(origins))
+                except ValueError as exc:
+                    range_failure = str(exc)
+            if range_failure:
+                st.warning(f"公交到达圈暂不可用（{range_failure}），继续使用全市分页搜索。")
+        clear_from("pending")
+        area = f"{max_minutes} 分钟公交到达圈共同区域" if ranges is not None else f"{city}全市"
+        if range_failure:
+            area += "（到达圈查询失败，已自动切换）"
+        state.search = (work, SearchSession(choices, keyword, types, departure, max_minutes * 60, ranges), area)
+        start_round = True
+    if "search" not in state or state.search[0] != work or not isinstance(state.search[1], SearchSession):
+        return
+    _, search, search_area = state.search
+    if start_round:
+        advance_search(search, api, budget)
+    if st.button("继续搜索候选地点", disabled=search.complete):
+        advance_search(search, api, budget)
+    matrix = search.matrix.result
+    st.caption(f"搜索区域 · {search_area} · 已读取 {search.candidates.pages_read} 页 · "
+               f"已发现 {len(search.candidates.seen)} 个候选地点 · 待处理 {len(search.matrix.pending)} 个")
+    st.caption(f"北京时间 {state.search_stamp:%m-%d %H:%M} · 上一轮 API 请求 {search.last_round_calls} 次 · "
+               f"累计 {search.calls} 次（其中路线 {search.route_calls} 次） · "
+               f"完整可行 {len(matrix.plans)} · 剪枝 {len(matrix.pruned)} · 超时 {len(matrix.over_limit)} · "
+               f"缺少路线 {len(matrix.rejected)}")
+    if search.complete:
+        st.success("高德接口的候选分页及待处理地点已查询完毕。")
+    else:
+        st.info("可以点击继续搜索扩大候选覆盖范围，已查询的路线及帕累托前沿会保留。")
+    if matrix.rejected:
+        st.warning("以下地点有成员缺少路线，未纳入排名。")
+        for name, start, reason in matrix.rejected:
+            st.write(f"{name} · 从{start}出发 · {reason}")
+    if matrix.pruned:
+        with st.expander("查看提前剪枝的地点"):
+            for item in matrix.pruned:
+                st.write(f"{item.place.name} · 已查询 {item.evaluated_members}/{n} 人 · "
+                         f"最长至少 {minutes(item.lower_worst)} 分钟、合计至少 {minutes(item.lower_total)} 分钟 · "
+                         f"已被 {item.witness.name} 支配")
+    if matrix.over_limit:
+        with st.expander("查看超出单程时间上限的地点"):
+            for name, start, seconds in matrix.over_limit:
+                st.write(f"{name} · 从{start}出发 {minutes(seconds)} 分钟 · 超过 {max_minutes} 分钟")
+    if matrix.plans:
+        show_results(matrix.plans, [p.name for p in choices], True, matrix.frontier, max_minutes * 60)
+    else:
+        st.warning("已处理的候选地点中暂未找到符合全部成员时间上限的方案。")
 
 
 def main():
-    """渲染表单并显示当前会话最近一次求解结果。"""
-    st.set_page_config(page_title="冰箱菜单计划", page_icon="🍽️", layout="wide")
-    st.title("冰箱菜单计划")
-    today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
-    # 先查看库存并选择是否补录，确认后才进入规划表单。
-    if not st.session_state.get("planning_started"):
-        fridge_step(today)
-        return
-    if st.button("返回冰箱"):
-        st.session_state.pop("planning_started", None)
-        st.session_state.pop("plan_result", None)
-        st.rerun()
-    st.write("安排每天吃什么、怎么做，以及还需要买什么。")
-    # 只在提交表单时读取输入并调用求解器，切换结果页面不会重新求解。
-    with st.form("planning"):
-        st.subheader("设置用餐计划")
-        first, second, third = st.columns(3)
-        start = first.date_input("开始日期", today)
-        days = second.number_input("规划天数", min_value=1, value=2, step=1)
-        adults = third.number_input("成人数", min_value=0, value=1, step=1)
-        children = st.text_input("儿童年龄（可选）", placeholder="例如：6, 10")
-        meals = st.multiselect("每天安排的餐次", list(MEAL_NAMES), default=list(MEAL_NAMES),
-                              format_func=MEAL_NAMES.__getitem__)
-        budget = st.text_input("采购预算（元，可选）", placeholder="留空表示不限")
-        st.caption("早餐一主食一菜，午餐和晚餐各一主食一荤一素。")
-        submitted = st.form_submit_button("生成菜单", type="primary")
-    # 先清除旧结果，确保校验失败或无解时不会显示过期方案。
-    if submitted:
-        st.session_state.pop("plan_result", None)
+    key = get_key()
+    js_key = get_amap_setting("js_key", "AMAP_JS_KEY")
+    security_code = get_amap_setting("js_security_code", "AMAP_JS_SECURITY_CODE")
+    st.title("在哪儿见")
+    st.caption("同城多人聚会　/　地铁与公交　/　只比较去程")
+    with st.sidebar:
+        st.subheader("数据来源")
+        if key:
+            st.success("已读取高德 Key，发起查询后验证权限。")
+        else:
+            st.info("在 config/amap.local.toml 填写高德 Web 服务 Key，保存并刷新页面。")
+        online = st.radio("模式", ["高德在线", "离线示例"], index=0 if key else 1) == "高德在线"
+        st.caption("在线查询会把所填地点和坐标发送到高德。结果仅用于本次会话，刷新会清空。")
+        st.link_button("高德开放平台", "https://console.amap.com/")
+    if online:
+        if not key:
+            st.warning("当前没有配置 Key，请先配置或切到离线示例。")
+            return
         try:
-            ages = child_ages(children.strip()) if children.strip() else []
-            if not meals:
-                raise ValueError("请至少选择一个餐次。")
-            try:
-                amount = float(budget.strip()) if budget.strip() else None
-            except ValueError:
-                raise ValueError("采购预算请输入非负金额。") from None
-            if amount is not None and not 0 <= amount < float("inf"):
-                raise ValueError("采购预算请输入非负金额。")
-            required = {
-                "planning_days": days, "people": adults + len(ages),
-                "meal_types": [meal for meal in MEAL_NAMES if meal in meals],
-                "total_budget_cny": amount,
-            }
-            config = build_plan(adults, ages, required)
-            with st.spinner("正在搭配菜单并计算采购量…"):
-                result = solve_plan(config, start)
-            st.session_state["plan_result"] = (config, result)
-        except (OSError, ValueError, RuntimeError) as exc:
-            st.error(f"这次没能生成菜单：{exc}")
-    # 从当前会话恢复结果，分开呈现菜单、营养和采购。
-    if "plan_result" not in st.session_state:
-        return
-    config, result = st.session_state["plan_result"]
-    required = config["required"]
-    estimate, horizon, servings = st.columns(3)
-    estimate.metric("新增采购预算", f"¥{result['purchase_cost']:.2f}")
-    horizon.metric("规划天数", f"{required['planning_days']} 天")
-    servings.metric("用餐人数", f"{required['people']} 人")
-    menu_tab, nutrition_tab, purchase_tab = st.tabs(["菜单与做法", "营养分析", "采购清单"])
-    with menu_tab:
-        show_menu(result["menu"], required["people"])
-    with nutrition_tab:
-        show_nutrition(result["menu"], config["nutrition_groups"])
-    with purchase_tab:
-        show_purchases(result["purchases"])
+            query(key, js_key, security_code)
+        except MapError as exc:
+            st.error(str(exc))
+    else:
+        st.warning("演示数据 · 地点名称和分钟数均为虚构，仅用于验证计算逻辑。")
+        show_results(demo(), ["成员 1", "成员 2", "成员 3"], False)
 
 
 if __name__ == "__main__":

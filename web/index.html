@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在哪儿见 · 同城聚会规划</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css">
+<script defer src="/app.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<a href="/" class="brand"><svg width="38" height="40" viewBox="0 0 40 42" aria-hidden="true"><path d="M5 17a15 15 0 1 1 30 0c0 8-10 19-15 23C15 36 5 25 5 17" fill="#087861"/><path d="M8 12l12 10 12-10M20 22v10" stroke="white" stroke-width="3" fill="none"/><circle cx="20" cy="21" r="5" fill="#ffbc56" stroke="#087861" stroke-width="2"/></svg>在哪儿见</a>
+<nav><button class="active" id="planner">聚会选址</button><button id="lab">算法实验</button><a href="/report" target="_blank">项目报告 <span>↗</span></a></nav>
+<div class="toggle"><button id="demo" class="on">离线示例</button><button id="live">高德在线</button></div>
+</div></header>
+<main class="wrap">
+<div id="alert" role="alert" hidden></div>
+<section id="workspace">
+<aside class="card">
+<form id="form" novalidate>
+<div class="heading"><h2><i data-icon="sliders"></i>聚会设置</h2><button type="button" class="link" id="reset">重置</button></div>
+<div id="demoInfo" class="sample"><i data-icon="info"></i>地点、商家信息与车程均为虚构示例</div>
+<div class="pair"><label>所在城市<input id="city" required placeholder="输入城市" maxlength="60"></label><label>想去哪儿<input id="keyword" placeholder="火锅店、桌游…" maxlength="80"></label></div>
+<div class="pair real"><label>场所类别<select id="category"></select></label><label>出发日期<input id="date" type="date" required></label></div>
+<div id="preferences">
+<div class="heading"><h3>商家筛选</h3><button class="link" type="button" id="clearFilters">清空筛选</button></div>
+<div class="filter-fields">
+<label>最低评分<input type="number" min="0" max="5" step="0.1" placeholder="不限" id="minRating" inputmode="decimal"></label>
+<div><span class="muted">人均消费 / 元</span>
+<div class="price-range"><input type="number" min="0" step="0.01" placeholder="最低" aria-label="最低人均消费" id="minCost" inputmode="decimal"><span>–</span><input type="number" min="0" step="0.01" placeholder="最高" aria-label="最高人均消费" id="maxCost" inputmode="decimal"></div></div>
+</div>
+<label class="unknown"><input type="checkbox" id="includeUnknown">也保留缺少所选评分或人均信息的地点</label>
+</div>
+<div class="line"></div>
+<div class="heading"><h3><i data-icon="people"></i>同行成员 <span id="count"></span></h3><button type="button" class="link real" id="add">＋ 添加成员</button></div>
+<div class="person labels"><span>出发点</span><span>出发时刻</span><span>上限 / 分</span></div>
+<div id="people"></div>
+<div id="matches"></div>
+<div class="line"></div>
+<div class="heading"><h3><i data-icon="clock"></i>最晚到齐</h3><input type="time" aria-label="最晚到齐" id="deadline" value="19:00"></div>
+<div class="hint">同一天内的北京时间，清空表示不限</div>
+<div class="heading" style="margin-top:16px"><h3><i data-icon="people"></i>最长等候 / 分</h3><input type="number" min="0" max="1440" id="wait" placeholder="不限" aria-label="最长等候分钟"></div>
+<div class="hint">从第一人到达算起，直到全员到齐</div>
+<details class="real" id="advanced"><summary>搜索策略与总预算</summary><label>查询策略<select id="strategy"></select></label><label>本次核对起点后的累计上限<input id="budget" type="number" value="40" min="1" max="500" required></label><p class="hint">含城市、起点匹配、翻页、路线和重试。续查共用预算，重新核对起点开启新预算。在线时，地点和时间将发送给高德。</p></details>
+<div id="formMessage" role="status" aria-live="polite" hidden></div>
+<button type="submit" class="primary" id="run" aria-describedby="formMessage"><i data-icon="search"></i><span>重新计算</span></button>
+</form>
+</aside>
+<div class="right">
+<div id="running" hidden><span></span><button id="pause" class="link" type="button">暂停搜索</button></div>
+<div id="status" aria-live="polite"></div>
+<div id="output" aria-live="polite"></div>
+<div class="card" id="tune">
+<div class="heading"><h3><i data-icon="sliders"></i>为了少坐车，最多愿意晚多久到齐？</h3><output id="epsValue">0 分钟</output></div>
+<input type="range" value="0" min="0" max="30" step="1" aria-label="到齐时间可放宽的分钟数" id="epsilon">
+<div class="heading hint"><span>按最早时间到齐</span><span>最多晚 30 分钟</span></div>
+<p id="advice"></p>
+</div>
+<div id="comparison"></div>
+</div>
+</section>
+<section id="experiment" hidden>
+<div class="heading"><h1>有限请求下，能找到多少好方案？</h1><a class="link" href="/benchmark.csv" download>下载模拟数据 ↓</a></div>
+<p class="muted">固定同一批候选和交通矩阵，只改变查询顺序和停止规则。实验在本机回放，不消耗高德配额。</p>
+<div class="card" id="labBody"></div>
+</section>
+<footer>在哪儿见　/　同城公共交通选址　 · 　仅比较去程　 · 　时间为估计值</footer>
+</main>
+</body></html>

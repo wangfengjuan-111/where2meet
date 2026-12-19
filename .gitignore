@@ -3,3 +3,4 @@ __pycache__/
 
 /config.local.toml
 /config/config.local.toml
+/config/amap.local.toml

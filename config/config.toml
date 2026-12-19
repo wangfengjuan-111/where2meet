@@ -1,6 +1,4 @@
-[openai]
-model = "gpt-6.2-sol"
-responses_url = "https://api.openai.com/v1/responses"
-api_key_env = "OPENAI_API_KEY"
-timeout_seconds = 45
-store = false
+[amap]
+key = ""
+js_key = ""
+js_security_code = ""

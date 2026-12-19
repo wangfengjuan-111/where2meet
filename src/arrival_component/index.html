@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { margin: 0; padding: 8px 0; font: 14px system-ui, sans-serif; }
+    #status { color: inherit; }
+  </style>
+</head>
+<body>
+  <div id="status" role="status">准备查询公交到达圈…</div>
+  <script>
+    const statusElement = document.getElementById("status");
+    let activeRequest;
+
+    function send(type, fields = {}) {
+      window.parent.postMessage({isStreamlitMessage: true, type, ...fields}, "*");
+    }
+
+    function showStatus(message) {
+      statusElement.textContent = message;
+      send("streamlit:setFrameHeight", {height: document.body.offsetHeight + 16});
+    }
+
+    function loadAmap(key, securityCode) {
+      return new Promise((resolve, reject) => {
+        if (window.AMap && window.AMap.ArrivalRange) return resolve();
+        if (securityCode) window._AMapSecurityConfig = {securityJsCode: securityCode};
+        const script = document.createElement("script");
+        const timer = setTimeout(() => reject(new Error("高德 JS API 加载超时。")), 20000);
+        script.src = "https://webapi.amap.com/maps?v=2.0&key=" + encodeURIComponent(key)
+          + "&plugin=AMap.ArrivalRange";
+        script.onload = () => {
+          const ready = () => {
+            clearTimeout(timer);
+            if (window.AMap && window.AMap.ArrivalRange) resolve();
+            else reject(new Error("无法加载公交到达圈插件，请检查 JS API Key 权限。"));
+          };
+          if (window.AMap && !window.AMap.ArrivalRange && typeof window.AMap.plugin === "function") {
+            window.AMap.plugin("AMap.ArrivalRange", ready);
+          } else {
+            ready();
+          }
+        };
+        script.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error("高德 JS API 加载失败，请检查网络与 Key 配置。"));
+        };
+        document.head.appendChild(script);
+      });
+    }
+
+    function coordinate(point) {
+      if (Array.isArray(point) && point.length === 2 &&
+          point.every(value => typeof value === "number" || typeof value === "string")) {
+        const result = point.map(Number);
+        return result.every(Number.isFinite) ? result : null;
+      }
+      if (point && typeof point.getLng === "function" && typeof point.getLat === "function") {
+        return [point.getLng(), point.getLat()];
+      }
+      if (point && Number.isFinite(point.lng) && Number.isFinite(point.lat)) return [point.lng, point.lat];
+      return null;
+    }
+
+    function ring(path) {
+      if (!Array.isArray(path) || path.length < 3) return null;
+      const result = path.map(coordinate);
+      return result.every(Boolean) ? result : null;
+    }
+
+    function serializeBounds(bounds) {
+      if (!Array.isArray(bounds)) throw new Error("高德返回的到达圈边界格式异常。");
+      return bounds.map(path => {
+        const outer = ring(path);
+        if (outer) return [outer];
+        if (Array.isArray(path) && path.length && path.every(item => ring(item))) return path.map(ring);
+        throw new Error("高德返回的到达圈多边形格式异常。");
+      });
+    }
+
+    function searchRange(origin, minutes) {
+      return new Promise((resolve, reject) => {
+        const arrival = new AMap.ArrivalRange();
+        const timer = setTimeout(() => reject(new Error("公交到达圈请求超时。")), 20000);
+        arrival.search(origin.split(",").map(Number), minutes, (status, result) => {
+          clearTimeout(timer);
+          try {
+            if (status === "complete" && result && Array.isArray(result.bounds)) {
+              resolve(serializeBounds(result.bounds));
+            } else if (status === "no_data") {
+              resolve([]);
+            } else {
+              const rawCode = String(result?.infocode || result?.info || "");
+              const code = /^[A-Z0-9_]{1,80}$/.test(rawCode) ? `（${rawCode}）` : "";
+              reject(new Error(`公交到达圈查询失败${code}，请检查 JS API Key、服务权限和输入时长。`));
+            }
+          } catch (error) {
+            reject(error);
+          }
+        }, {policy: "SUBWAY,BUS", resultType: "polygon"});
+      });
+    }
+
+    async function run(args) {
+      const id = args.request_id;
+      try {
+        await loadAmap(args.js_key, args.security_code);
+        const ranges = [];
+        for (const [index, origin] of args.origins.entries()) {
+          if (activeRequest !== id) return;
+          showStatus(`正在查询公交到达圈 ${index + 1}/${args.origins.length}（${args.minutes} 分钟）…`);
+          ranges.push(await searchRange(origin, args.minutes));
+          if (index + 1 < args.origins.length) await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        if (activeRequest === id) {
+          showStatus("公交到达圈查询完成，正在筛选共同可达地点…");
+          send("streamlit:setComponentValue", {value: {request_id: id, ranges}, dataType: "json"});
+        }
+      } catch (error) {
+        if (activeRequest === id) {
+          showStatus(error.message);
+          send("streamlit:setComponentValue", {value: {request_id: id, error: error.message}, dataType: "json"});
+        }
+      }
+    }
+
+    window.addEventListener("message", event => {
+      if (event.source !== window.parent || event.data?.type !== "streamlit:render") return;
+      const args = event.data.args;
+      if (event.data.theme?.textColor) document.body.style.color = event.data.theme.textColor;
+      if (args.request_id === activeRequest) return;
+      activeRequest = args.request_id;
+      run(args);
+    });
+    send("streamlit:componentReady", {apiVersion: 1});
+    send("streamlit:setFrameHeight", {height: 45});
+  </script>
+</body>
+</html>

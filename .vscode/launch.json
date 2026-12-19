@@ -2,7 +2,16 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "启动冰箱菜单（Streamlit）",
+      "name": "启动在哪儿见（新版网页）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/app.py",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "启动在哪儿见（Streamlit）",
       "type": "debugpy",
       "request": "launch",
       "module": "streamlit",
